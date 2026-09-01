@@ -39,6 +39,28 @@ final class EventQueueTests: XCTestCase {
         XCTAssertNotNil(batch.first?.id)
     }
 
+    func testMutationsAppendDeltasWithoutRewritingFullSnapshot() async throws {
+        let url = tempURL()
+        let journalURL = url.appendingPathExtension("journal")
+        let queue = EventQueue(fileURL: url)
+
+        try await queue.enqueue(makeEvent("first"))
+        let firstAppend = try Data(contentsOf: journalURL)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+
+        try await queue.enqueue(makeEvent("second"))
+        let secondAppend = try Data(contentsOf: journalURL)
+        XCTAssertTrue(secondAppend.starts(with: firstAppend))
+        XCTAssertGreaterThan(secondAppend.count, firstAppend.count)
+
+        let batch = try await queue.peek(max: 1)
+        let firstID = try XCTUnwrap(batch.first?.id)
+        try await queue.remove(ids: [firstID])
+        let removalAppend = try Data(contentsOf: journalURL)
+        XCTAssertTrue(removalAppend.starts(with: secondAppend))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    }
+
     func testLoadsQueueWrittenBeforeEventTimeWasAdded() async throws {
         let url = tempURL()
         let legacy = """
