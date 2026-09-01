@@ -11,7 +11,10 @@ let package = Package(
         .library(name: "StrattonKit", targets: ["StrattonKit"]),
     ],
     targets: [
-        .target(name: "StrattonKit"),
+        .target(
+            name: "StrattonKit",
+            resources: [.process("Resources/PrivacyInfo.xcprivacy")]
+        ),
         .testTarget(name: "StrattonKitTests", dependencies: ["StrattonKit"]),
     ]
 )

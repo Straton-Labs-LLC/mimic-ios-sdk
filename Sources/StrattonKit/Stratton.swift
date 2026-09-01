@@ -92,6 +92,8 @@ public final class Stratton {
         clickId: String? = nil,
         metadata: [String: String]? = nil
     ) {
+        // Capture occurrence before locking or starting any asynchronous work.
+        let eventTime = Int(Date().timeIntervalSince1970)
         lock.lock()
         guard let cfg = config, let q = queue else { lock.unlock(); return }
         let up = uploader
@@ -107,7 +109,8 @@ public final class Stratton {
             deviceID: cfg.deviceID,
             appVersion: cfg.appVersion,
             osVersion: cfg.osVersion,
-            metadata: metadata
+            metadata: metadata,
+            eventTime: eventTime
         )
         Task {
             await q.enqueue(event)

@@ -53,6 +53,13 @@ Stratton.shared.track("WatchedTrailer", metadata: ["video_id": "abc"])
 Events are queued and uploaded in the background (batched ≤50), automatically
 retried, and persisted across app launches if the device is offline.
 
+Every call to `track` captures an immutable `event_time` as Unix seconds before
+the event is queued. Each queued event also receives an `event_id` UUID. Both
+values are persisted and remain unchanged across retries, so delayed uploads
+retain their true occurrence time and the collection service can deduplicate a
+retry. A custom collection service must store `event_time` as the occurrence
+time and enforce idempotency on `(pixel, event_id)`.
+
 ## Attribution (linking an event to a video)
 
 If your app is opened from a Stratton tracked link (`?_sl=<click_id>` in a deep
@@ -75,6 +82,19 @@ secret. Anyone who extracts your app binary can read it. It provides request
   working immediately) and ship an app update.
 - For server-side events (your backend confirming a paid order), use the **CAPI**
   endpoint with a secret kept only on your server — never in the app.
+
+## Privacy manifest
+
+StrattonKit bundles `PrivacyInfo.xcprivacy`. It declares the SDK's use of
+`UserDefaults` as a fallback for its installation identifier, collection of
+linked identifiers and conversion/activity data for analytics and developer
+advertising, and tracking through the default `app.trymimic.ai` endpoint.
+
+Your app remains responsible for presenting any required tracking consent and
+for making its App Store privacy answers match how it configures and uses this
+SDK. If you pass a custom `endpoint`, add that host to your app's tracking-domain
+declaration. If custom event metadata contains additional categories of personal
+data, declare those categories in your app's privacy manifest and disclosures.
 
 ## Requirements
 
