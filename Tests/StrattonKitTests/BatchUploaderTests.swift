@@ -4,8 +4,8 @@ import XCTest
 final class BatchUploaderTests: XCTestCase {
     func testUploadIncludesPersistedQueueIDAndOccurrenceTime() async throws {
         let queue = EventQueue(fileURL: temporaryQueueURL())
-        await queue.enqueue(makeEvent())
-        let initialBatch = await queue.peek(max: 1)
+        try await queue.enqueue(makeEvent())
+        let initialBatch = try await queue.peek(max: 1)
         let queued = try XCTUnwrap(initialBatch.first)
 
         let configuration = URLSessionConfiguration.ephemeral
@@ -34,7 +34,7 @@ final class BatchUploaderTests: XCTestCase {
             osVersion: "iOS 18.2"
         )
         let uploader = BatchUploader(
-            config: config,
+            configuration: ConfigurationStore(config),
             queue: queue,
             session: session,
             nowSeconds: { 1_800_000_000 }

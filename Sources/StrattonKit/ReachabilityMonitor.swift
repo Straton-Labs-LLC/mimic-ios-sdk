@@ -3,7 +3,12 @@ import Network
 
 /// Fires `onReconnect` when the path transitions to satisfied (offline → online),
 /// so queued events flush as soon as connectivity returns.
-final class ReachabilityMonitor {
+protocol ReachabilityMonitoring: AnyObject {
+    func start()
+    func stop()
+}
+
+final class ReachabilityMonitor: ReachabilityMonitoring {
     private let monitor = NWPathMonitor()
     private let queue = DispatchQueue(label: "ai.stratton.reachability")
     private var wasSatisfied = true

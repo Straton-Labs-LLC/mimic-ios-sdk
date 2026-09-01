@@ -45,6 +45,9 @@ Stratton.shared.track(
 // Associate a stable user once they log in:
 Stratton.shared.identify(externalId: "user_123")
 
+// Clear it during logout, before anonymous activity or another account:
+Stratton.shared.resetIdentity()
+
 // Any standard or custom event:
 Stratton.shared.track(StrattonEventName.addToCart, valueCents: 1999, currency: "USD")
 Stratton.shared.track("WatchedTrailer", metadata: ["video_id": "abc"])
@@ -52,6 +55,10 @@ Stratton.shared.track("WatchedTrailer", metadata: ["video_id": "abc"])
 
 Events are queued and uploaded in the background (batched ≤50), automatically
 retried, and persisted across app launches if the device is offline.
+
+Always call `resetIdentity()` as part of logout and before switching accounts.
+Otherwise, events without an explicit `externalId` continue to use the last
+identified user's id.
 
 Every call to `track` captures an immutable `event_time` as Unix seconds before
 the event is queued. Each queued event also receives an `event_id` UUID. Both
