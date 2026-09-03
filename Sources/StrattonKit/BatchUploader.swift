@@ -178,12 +178,15 @@ actor BatchUploader {
         retryAfter: String?,
         fallback: UInt64
     ) -> UInt64 {
+        let maximumDelay: UInt64 = 60_000_000_000
         guard let value = retryAfter?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !value.isEmpty else { return fallback }
+              !value.isEmpty else { return Swift.min(fallback, maximumDelay) }
 
         if let seconds = UInt64(value) {
             let result = seconds.multipliedReportingOverflow(by: 1_000_000_000)
-            return result.overflow ? UInt64.max : result.partialValue
+            return result.overflow
+                ? maximumDelay
+                : Swift.min(result.partialValue, maximumDelay)
         }
 
         let formatter = DateFormatter()
@@ -203,7 +206,9 @@ actor BatchUploader {
                 let result = UInt64(seconds).multipliedReportingOverflow(
                     by: 1_000_000_000
                 )
-                return result.overflow ? UInt64.max : result.partialValue
+                return result.overflow
+                    ? maximumDelay
+                    : Swift.min(result.partialValue, maximumDelay)
             }
         }
         return fallback
