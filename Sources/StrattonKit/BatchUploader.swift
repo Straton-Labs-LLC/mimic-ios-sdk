@@ -33,7 +33,7 @@ actor BatchUploader {
             if Task.isCancelled { return }
             let batch = await queue.peek(max: 50)
             if batch.isEmpty { break }
-            let ok = await uploadWithRetry(batch.map { $0.event })
+            let ok = await uploadWithRetry(batch)
             if ok {
                 await queue.remove(ids: batch.map { $0.id })
             } else {
@@ -42,7 +42,7 @@ actor BatchUploader {
         }
     }
 
-    private func uploadWithRetry(_ events: [StrattonEvent], attempts: Int = 3) async -> Bool {
+    private func uploadWithRetry(_ events: [QueuedEvent], attempts: Int = 3) async -> Bool {
         var delayNs: UInt64 = 500_000_000 // 0.5s
         for attempt in 0..<attempts {
             if Task.isCancelled { return false } // don't sleep/retry a cancelled flush
@@ -66,8 +66,9 @@ actor BatchUploader {
 
     private enum UploadOutcome { case accepted, clientError, retryable }
 
-    private func upload(_ events: [StrattonEvent]) async -> UploadOutcome {
-        guard let body = try? JSONEncoder().encode(StrattonBatch(events: events)) else {
+    private func upload(_ events: [QueuedEvent]) async -> UploadOutcome {
+        let wireEvents = events.map(StrattonWireEvent.init)
+        guard let body = try? JSONEncoder().encode(StrattonBatch(events: wireEvents)) else {
             Self.logger.error("JSON encoding failed for batch of \(events.count) events; dropping batch.")
             return .clientError
         }

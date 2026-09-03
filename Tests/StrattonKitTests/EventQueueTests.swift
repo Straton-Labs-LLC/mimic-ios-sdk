@@ -10,7 +10,7 @@ final class EventQueueTests: XCTestCase {
     private func makeEvent(_ name: String) -> StrattonEvent {
         StrattonEvent(eventName: name, valueCents: nil, currency: nil, externalId: nil,
                       clickId: nil, deviceID: "d", appVersion: "1", osVersion: "iOS",
-                      metadata: nil)
+                      metadata: nil, eventTime: 1_700_000_000)
     }
 
     func testEnqueuePeekRemoveRoundTrip() async throws {
@@ -35,6 +35,23 @@ final class EventQueueTests: XCTestCase {
         let q2 = EventQueue(fileURL: url) // simulates app relaunch
         let batch = await q2.peek(max: 10)
         XCTAssertEqual(batch.map { $0.event.eventName }, ["persisted"])
+        XCTAssertEqual(batch.first?.event.eventTime, 1_700_000_000)
+        XCTAssertNotNil(batch.first?.id)
+    }
+
+    func testLoadsQueueWrittenBeforeEventTimeWasAdded() async throws {
+        let url = tempURL()
+        let legacy = """
+        [{"id":"legacy-id","event":{"event_name":"Purchase","device_id":"device"}}]
+        """
+        try Data(legacy.utf8).write(to: url)
+
+        let queue = EventQueue(fileURL: url)
+        let batch = await queue.peek(max: 10)
+
+        XCTAssertEqual(batch.first?.id, "legacy-id")
+        XCTAssertEqual(batch.first?.event.eventName, "Purchase")
+        XCTAssertNil(batch.first?.event.eventTime)
     }
 
     func testCapMaxBatchSize() async throws {
