@@ -4,7 +4,7 @@ import OSLog
 /// Drains the queue in batches of ≤50 and uploads them, signed. Stateless beyond
 /// the injected config + queue; safe to call repeatedly (flush triggers).
 actor BatchUploader {
-    private let config: StrattonConfig
+    private let configuration: ConfigurationStore
     private let queue: EventQueue
     private let session: URLSession
     private let nowSeconds: () -> Int
@@ -12,12 +12,12 @@ actor BatchUploader {
     private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.stratton", category: "BatchUploader")
 
     init(
-        config: StrattonConfig,
+        configuration: ConfigurationStore,
         queue: EventQueue,
         session: URLSession = .shared,
         nowSeconds: @escaping () -> Int = { Int(Date().timeIntervalSince1970) }
     ) {
-        self.config = config
+        self.configuration = configuration
         self.queue = queue
         self.session = session
         self.nowSeconds = nowSeconds
@@ -31,11 +31,22 @@ actor BatchUploader {
 
         while true {
             if Task.isCancelled { return }
-            let batch = await queue.peek(max: 50)
+            let batch: [QueuedEvent]
+            do {
+                batch = try await queue.peek(max: 50)
+            } catch {
+                Self.logger.error("Queue persistence failed before upload: \(error.localizedDescription, privacy: .public)")
+                return
+            }
             if batch.isEmpty { break }
             let ok = await uploadWithRetry(batch)
             if ok {
-                await queue.remove(ids: batch.map { $0.id })
+                do {
+                    try await queue.remove(ids: batch.map { $0.id })
+                } catch {
+                    Self.logger.error("Queue removal could not be persisted: \(error.localizedDescription, privacy: .public)")
+                    return
+                }
             } else {
                 break // leave for the next trigger; avoid hot-looping while offline
             }
@@ -67,6 +78,7 @@ actor BatchUploader {
     private enum UploadOutcome { case accepted, clientError, retryable }
 
     private func upload(_ events: [QueuedEvent]) async -> UploadOutcome {
+        guard let config = configuration.current else { return .retryable }
         let wireEvents = events.map(StrattonWireEvent.init)
         guard let body = try? JSONEncoder().encode(StrattonBatch(events: wireEvents)) else {
             Self.logger.error("JSON encoding failed for batch of \(events.count) events; dropping batch.")

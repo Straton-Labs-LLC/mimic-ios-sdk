@@ -11,6 +11,7 @@ actor EventQueue {
     private let fileURL: URL
     private let maxStored = 5_000 // hard cap so a permanently-offline device can't grow unbounded
     private var buffer: [QueuedEvent]
+    private var needsPersistence = false
 
     init(fileURL: URL) {
         self.fileURL = fileURL
@@ -19,37 +20,47 @@ actor EventQueue {
 
     /// Default location: Application Support/StrattonKit/queue.json.
     static func defaultFileURL() -> URL {
-        let base = (try? FileManager.default.url(
-            for: .applicationSupportDirectory, in: .userDomainMask,
-            appropriateFor: nil, create: true
-        )) ?? FileManager.default.temporaryDirectory
+        let base = FileManager.default.urls(
+            for: .applicationSupportDirectory, in: .userDomainMask
+        ).first ?? FileManager.default.temporaryDirectory
         let dir = base.appendingPathComponent("StrattonKit", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir.appendingPathComponent("queue.json")
     }
 
-    func enqueue(_ event: StrattonEvent) {
+    func enqueue(_ event: StrattonEvent) throws {
         buffer.append(QueuedEvent(id: UUID().uuidString, event: event))
         if buffer.count > maxStored { buffer.removeFirst(buffer.count - maxStored) }
-        persist()
+        needsPersistence = true
+        try persistIfNeeded()
     }
 
-    func peek(max: Int) -> [QueuedEvent] {
+    func peek(max: Int) throws -> [QueuedEvent] {
+        // Never expose a batch for upload until all pending mutations are durable.
+        // A failed write leaves the desired state in memory and this retries it.
+        try persistIfNeeded()
         // prefix(_:) traps on a negative argument — clamp defensively.
-        Array(buffer.prefix(Swift.max(0, max)))
+        return Array(buffer.prefix(Swift.max(0, max)))
     }
 
-    func remove(ids: [String]) {
+    func remove(ids: [String]) throws {
         let set = Set(ids)
         buffer.removeAll { set.contains($0.id) }
-        persist()
+        needsPersistence = true
+        try persistIfNeeded()
     }
 
     var count: Int { buffer.count }
 
-    private func persist() {
-        guard let data = try? JSONEncoder().encode(buffer) else { return }
-        try? data.write(to: fileURL, options: .atomic)
+    private func persistIfNeeded() throws {
+        guard needsPersistence else { return }
+
+        let data = try JSONEncoder().encode(buffer)
+        try FileManager.default.createDirectory(
+            at: fileURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try data.write(to: fileURL, options: .atomic)
+        needsPersistence = false
     }
 
     private static func load(from url: URL) -> [QueuedEvent] {

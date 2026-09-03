@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 #if canImport(UIKit)
 import UIKit
 #endif
@@ -16,17 +17,49 @@ import UIKit
 ///   Stratton.shared.identify(externalId: "user_123")
 public final class Stratton {
     public static let shared = Stratton()
-    private init() {}
 
-    private let lock = NSLock()
-    private var config: StrattonConfig?
-    private var queue: EventQueue?
-    private var uploader: BatchUploader?
-    private var reachability: ReachabilityMonitor?
+    private let identityLock = NSLock()
+    private let lifecycleLock = NSLock()
+    private let configuration: ConfigurationStore
+    private let queue: EventQueue
+    private let uploader: BatchUploader
+    private let reachabilityFactory: (@escaping () -> Void) -> ReachabilityMonitoring
+    private let schedulesFlushTimer: Bool
+    private var reachability: ReachabilityMonitoring?
     private var flushTimer: Timer?
     private var identifiedExternalID: String?
+    private static let logger = Logger(
+        subsystem: Bundle.main.bundleIdentifier ?? "com.stratton",
+        category: "Stratton"
+    )
 
-    /// Configure once at launch. `secret` is the iOS pixel's signing token.
+    private convenience init() {
+        self.init(queueFileURL: EventQueue.defaultFileURL())
+    }
+
+    init(
+        queueFileURL: URL,
+        session: URLSession = .shared,
+        reachabilityFactory: @escaping (@escaping () -> Void) -> ReachabilityMonitoring = {
+            ReachabilityMonitor(onReconnect: $0)
+        },
+        schedulesFlushTimer: Bool = true
+    ) {
+        let configuration = ConfigurationStore()
+        let queue = EventQueue(fileURL: queueFileURL)
+        self.configuration = configuration
+        self.queue = queue
+        self.uploader = BatchUploader(
+            configuration: configuration,
+            queue: queue,
+            session: session
+        )
+        self.reachabilityFactory = reachabilityFactory
+        self.schedulesFlushTimer = schedulesFlushTimer
+    }
+
+    /// Configure at launch. Calling again atomically updates the uploader and
+    /// replaces the reachability monitor. `secret` is the iOS pixel's signing token.
     public func configure(
         publicKey: String,
         secret: String,
@@ -45,17 +78,13 @@ public final class Stratton {
             appVersion: StrattonConfig.appVersionString(),
             osVersion: StrattonConfig.osVersionString()
         )
-        let q = EventQueue(fileURL: EventQueue.defaultFileURL())
-
-        lock.lock()
-        self.config = cfg
-        self.queue = q
-        self.uploader = BatchUploader(config: cfg, queue: q)
-        self.reachability = ReachabilityMonitor { [weak self] in self?.flush() }
-        let reach = self.reachability
-        lock.unlock()
-
-        reach?.start()
+        lifecycleLock.lock()
+        configuration.current = cfg
+        reachability?.stop()
+        let reach = reachabilityFactory { [weak self] in self?.flush() }
+        reachability = reach
+        reach.start()
+        lifecycleLock.unlock()
 
         #if canImport(UIKit)
         // Re-configuring must not stack duplicate observers.
@@ -68,10 +97,12 @@ public final class Stratton {
         )
         #endif
 
-        DispatchQueue.main.async {
-            self.flushTimer?.invalidate() // replace any timer from a prior configure()
-            self.flushTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
-                self?.flush()
+        if schedulesFlushTimer {
+            DispatchQueue.main.async {
+                self.flushTimer?.invalidate() // replace any timer from a prior configure()
+                self.flushTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+                    self?.flush()
+                }
             }
         }
         flush()
@@ -80,7 +111,13 @@ public final class Stratton {
     /// Associate subsequent events with a stable user id (sent as external_id when
     /// the event doesn't carry its own).
     public func identify(externalId: String) {
-        lock.lock(); identifiedExternalID = externalId; lock.unlock()
+        identityLock.lock(); identifiedExternalID = externalId; identityLock.unlock()
+    }
+
+    /// Clear the identified user. Call this during logout and before switching
+    /// accounts so subsequent events are not attributed to the previous user.
+    public func resetIdentity() {
+        identityLock.lock(); identifiedExternalID = nil; identityLock.unlock()
     }
 
     /// Record a conversion event. Returns immediately; upload is async + batched.
@@ -94,11 +131,8 @@ public final class Stratton {
     ) {
         // Capture occurrence before locking or starting any asynchronous work.
         let eventTime = Int(Date().timeIntervalSince1970)
-        lock.lock()
-        guard let cfg = config, let q = queue else { lock.unlock(); return }
-        let up = uploader
-        let resolvedExternal = externalId ?? identifiedExternalID
-        lock.unlock()
+        guard let cfg = configuration.current else { return }
+        let resolvedExternal = resolvedExternalID(explicit: externalId)
 
         let event = StrattonEvent(
             eventName: eventName,
@@ -113,20 +147,47 @@ public final class Stratton {
             eventTime: eventTime
         )
         Task {
-            await q.enqueue(event)
-            await up?.flush()
+            do {
+                try await queue.enqueue(event)
+                await uploader.flush()
+            } catch {
+                // The queue keeps the mutation in memory and retries persistence
+                // before any future upload; surface the failure in SDK diagnostics.
+                Self.logger.error("Event queue persistence failed: \(error.localizedDescription, privacy: .public)")
+            }
         }
     }
 
     /// Force a flush of all queued events.
     public func flush() {
-        let up = { () -> BatchUploader? in
-            lock.lock(); defer { lock.unlock() }; return uploader
-        }()
-        Task { await up?.flush() }
+        Task { await uploader.flush() }
+    }
+
+    func resolvedExternalID(explicit: String?) -> String? {
+        identityLock.lock(); defer { identityLock.unlock() }
+        return explicit ?? identifiedExternalID
     }
 
     #if canImport(UIKit)
     @objc private func appWillEnterForeground() { flush() }
     #endif
+}
+
+final class ConfigurationStore: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: StrattonConfig?
+
+    init(_ configuration: StrattonConfig? = nil) {
+        stored = configuration
+    }
+
+    var current: StrattonConfig? {
+        get {
+            lock.lock(); defer { lock.unlock() }
+            return stored
+        }
+        set {
+            lock.lock(); stored = newValue; lock.unlock()
+        }
+    }
 }
