@@ -101,6 +101,35 @@ final class BatchUploaderTests: XCTestCase {
         XCTAssertEqual(remainingCount, 0)
     }
 
+    func testRetryAfterIsCappedToAvoidBlockingFlushIndefinitely() async throws {
+        let queue = EventQueue(fileURL: temporaryQueueURL())
+        try await queue.enqueue(makeEvent())
+        let session = stubbedSession()
+        var callCount = 0
+        URLProtocolStub.requestHandler = { request in
+            callCount += 1
+            return HTTPURLResponse(
+                url: try XCTUnwrap(request.url),
+                statusCode: callCount == 1 ? 408 : 200,
+                httpVersion: nil,
+                headerFields: ["Retry-After": "18446744073709551615"]
+            )!
+        }
+        defer { URLProtocolStub.requestHandler = nil }
+
+        let delays = DelayRecorder()
+        let uploader = makeUploader(queue: queue, session: session) {
+            await delays.record($0)
+        }
+        await uploader.flush()
+
+        let recordedDelays = await delays.values
+        XCTAssertEqual(recordedDelays, [60_000_000_000])
+        XCTAssertEqual(callCount, 2)
+        let remainingCount = await queue.count
+        XCTAssertEqual(remainingCount, 0)
+    }
+
     func testPayloadTooLargeBatchIsSplitWithoutDiscardingEvents() async throws {
         let queue = EventQueue(fileURL: temporaryQueueURL())
         try await queue.enqueue(makeEvent(name: "first"))
