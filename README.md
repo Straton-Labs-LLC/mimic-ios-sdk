@@ -9,7 +9,7 @@ HMAC-signed.
 In Xcode: **File → Add Package Dependencies…** → enter:
 
 ```text
-https://github.com/Straton-Labs-LLC/stratton-ios-sdk
+https://github.com/Straton-Labs-LLC/mimic-ios-sdk
 ```
 
 Pick the latest version, add **StrattonKit** to your app target.
