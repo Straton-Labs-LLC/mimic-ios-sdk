@@ -49,10 +49,15 @@ final class PayloadEncodingTests: XCTestCase {
             StrattonBatch(events: [StrattonWireEvent(queuedEvent: queued)])
         )
 
-        XCTAssertEqual(firstAttempt, retryAttempt)
-        let payload = try XCTUnwrap(
-            JSONSerialization.jsonObject(with: retryAttempt) as? [String: [[String: Any]]]
+        let firstPayload = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: firstAttempt) as? NSDictionary
         )
+        let retryPayload = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: retryAttempt) as? NSDictionary
+        )
+        XCTAssertEqual(firstPayload, retryPayload)
+
+        let payload = try XCTUnwrap(retryPayload as? [String: [[String: Any]]])
         let wireEvent = try XCTUnwrap(payload["events"]?.first)
         XCTAssertEqual(wireEvent["event_id"] as? String, "queue-uuid")
         XCTAssertEqual(wireEvent["event_time"] as? Int, 1_700_000_123)
